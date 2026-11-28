@@ -192,3 +192,100 @@ unmodified official marker with `--kind` on a disposable AMD64 cluster with
 Argo CD 3.5.3. It checks sync/health, replica self-healing, Service recreation,
 pruning, Secret preservation, build/deploy separation and image-bump history.
 This is the course's CI option for Apple Silicon laptops.
+
+## Week 11: infrastructure as code (25 points of M6)
+
+Week 11 covers the infrastructure block of M6, not the entire milestone.
+`infra/` describes three Docker resources: the public SHA-pinned Rythm image,
+the `inf345-net` network and the `inf345-app` container. This is a separate
+local-Docker exercise; it does not replace the Argo CD Application or deploy
+to the Kubernetes cluster.
+
+The container reads `PORT` from `internal_port`, publishes it on `host_port`,
+and uses `restart_policy`. Every variable has a description and a default.
+Both the image and container specify `linux/amd64`, so Docker Desktop can
+emulate the published image on Apple Silicon too.
+
+### Terraform
+
+Use Terraform 1.10 or newer (CI pins 1.16.4). On macOS with Docker Desktop,
+set `DOCKER_HOST` in the terminal so the provider uses the correct socket:
+
+```bash
+export DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
+cd infra
+terraform init
+terraform fmt -check -recursive
+terraform validate
+terraform plan
+terraform apply
+curl "$(terraform output -raw healthz_url)"
+```
+
+The first plan should propose three resources. `image = docker_image.app.image_id`
+and `name = docker_network.app.name` create dependency edges: Terraform creates
+the image and network before the container. `~> 4.6` allows Docker provider
+versions from 4.6 up to, but excluding, 5.0.
+
+`infra/.terraform.lock.hcl` is committed: it pins the provider version and
+checksums for reproducibility on macOS ARM64 and Linux AMD64. State files
+(`*.tfstate`, `*.tfstate.*`), `.terraform/`, variable files and saved plans are
+ignored. State contains real resource IDs and can contain secrets; it must
+never enter Git, even in a commit that is later deleted.
+
+After apply, compare the two plans without applying them:
+
+```bash
+terraform plan -var restart_policy=unless-stopped
+terraform plan -var host_port=9090
+```
+
+The restart policy changes in place; a different published port requires
+container replacement. To observe drift and repair it:
+
+```bash
+docker rm -f inf345-app
+terraform plan
+terraform apply
+curl "$(terraform output -raw healthz_url)"
+```
+
+Finally run `terraform destroy`. The container and network are removed;
+`keep_locally = true` retains the downloaded image.
+
+The `Terraform` workflow runs format/init/validate/plan and the unmodified
+official `check_iac.py` on committed files. A manual **Run workflow** also
+applies the configuration on the runner's Docker, checks `/healthz`, previews
+both changes, repairs drift, then destroys the resources. State stays on the
+disposable runner; no state or plan artifacts are uploaded. This lets you
+complete the live exercise without installing Terraform or starting Docker
+on your laptop.
+
+To check the committed infrastructure locally from the repository root:
+
+```bash
+curl -fsSLo /tmp/check_iac.py https://raw.githubusercontent.com/inf345/inf345-week11-lab/main/check_iac.py
+python3 /tmp/check_iac.py --path . --tool terraform
+```
+
+Expected result for this block: `RESULT: 25/25`.
+
+### Ansible (Week 11 practice, not graded in M6)
+
+`ansible/inventory.ini` defines the local `app_servers` group. The playbook
+uses the `file` and `copy` modules to create `~/inf345-app/app.env` with the
+configured port. A changed configuration notifies the `Restart the app`
+handler, which records one simulated restart in `restarts.log`.
+
+```bash
+ansible-playbook -i ansible/inventory.ini ansible/site.yml --syntax-check
+ansible-playbook -i ansible/inventory.ini ansible/site.yml
+ansible-playbook -i ansible/inventory.ini ansible/site.yml
+ansible-playbook -i ansible/inventory.ini ansible/site.yml --check --diff -e app_port=9090
+```
+
+On a fresh machine the first run changes three things, including the handler;
+the second run reports `changed=0` and does not run the handler again. Check
+mode previews `PORT=9090` while leaving the file at `PORT=8080`. The `Ansible`
+workflow tests syntax, both runs, the single handler invocation and check
+mode on an isolated runner.
