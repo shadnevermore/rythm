@@ -1,0 +1,103 @@
+# INF 345 Week 12 - run the official M6 checks on every pull request, on GitHub's machine.
+#
+# Copy to .github/workflows/m6.yml in YOUR project. It is the only way to run the --live checks
+# if your laptop is a Mac or Windows (Docker Desktop cannot reach a container by its address).
+# It builds this commit's image itself (a pull request never publishes - Week 6), runs it on a
+# Docker network with no internet, scrapes it with Prometheus 3.13.3 (checksum checked), and
+# runs terraform init/validate/fmt/plan on your infra/ - exactly like the marker.
+name: M6
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  m6:
+    name: M6 checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0                # the gates read your whole history
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: python -m pip install --quiet pyyaml==6.0.3
+
+      - name: Get the markers
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/mark_m6.py" \
+            https://raw.githubusercontent.com/inf345/inf345-week12-lab/main/mark_m6.py
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/check_iac.py" \
+            https://raw.githubusercontent.com/inf345/inf345-week11-lab/main/check_iac.py
+
+      - name: Install Prometheus and promtool 3.13.3 - checksum checked
+        env:
+          PROM_VERSION: "3.13.3"
+          PROM_SHA256: b349c732d8a853e657d0e7ae1bbad4d11b586615fb65fdc59d896b9f869c001e
+        run: |
+          cd "$RUNNER_TEMP"
+          dir="prometheus-${PROM_VERSION}.linux-amd64"
+          curl -fsSLO "https://github.com/prometheus/prometheus/releases/download/v${PROM_VERSION}/${dir}.tar.gz"
+          echo "${PROM_SHA256}  ${dir}.tar.gz" | sha256sum -c -
+          tar -xzf "${dir}.tar.gz" "${dir}/prometheus" "${dir}/promtool"
+          sudo install -m 0755 "${dir}/prometheus" "${dir}/promtool" /usr/local/bin/
+
+      - name: Build this commit's image
+        run: docker build --tag m6-local:pr .
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e  # v4.0.1
+        with:
+          terraform_version: "1.16.4"
+          terraform_wrapper: false
+
+      - name: Mark
+        run: |
+          python "$RUNNER_TEMP/mark_m6.py" --path . --live --image m6-local:pr \
+            --tool terraform --check-iac "$RUNNER_TEMP/check_iac.py"
+
+  monitoring:
+    name: Compose and Grafana provisioning
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Start the three-service lab stack
+        run: |
+          docker compose -f monitoring/compose.yaml config --quiet
+          docker compose -f monitoring/compose.yaml up -d --build
+
+      - name: App, Prometheus target and all four Grafana panels work
+        run: python3 scripts/check_monitoring.py
+
+      - name: Recreate Grafana with a fresh data directory
+        run: docker compose -f monitoring/compose.yaml up -d --force-recreate --renew-anon-volumes grafana
+
+      - name: The dashboard returns from its committed JSON
+        run: python3 scripts/check_monitoring.py
+
+      - name: Diagnostics
+        if: failure()
+        run: docker compose -f monitoring/compose.yaml logs --tail 60
+
+      - name: Clean up the disposable stack
+        if: always()
+        run: docker compose -f monitoring/compose.yaml down --volumes --remove-orphans
