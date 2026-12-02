@@ -11,6 +11,10 @@ spec:
     metadata:
       labels:
         app: rythm
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 5
@@ -22,7 +26,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: app
-          image: ghcr.io/shadnevermore/rythm:e15fa6fdbfc5325e89aca7c8fa150b158c8fbaf2
+          image: ghcr.io/shadnevermore/rythm:29ce1bd1d249eef6076d9bf10f70570e9392760b
           ports:
             - name: http
               containerPort: 8080

@@ -3,3 +3,8 @@ Dockerfile
 .git
 .gitignore
 .env*
+node_modules
+.terraform
+**/.terraform
+*.tfstate
+*.tfstate.*

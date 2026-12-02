@@ -13,6 +13,8 @@ Rythm — небольшое веб-приложение для отслежив
 - Node.js 18 или новее
 - Bash
 
+Install the locked Node dependencies after cloning: `npm ci`.
+
 ## Run
 
 Запустить сервис на порту `8080`:
@@ -33,9 +35,10 @@ PORT=9000 ./scripts/run.sh
 
 ## Runtime configuration
 
-`PORT` sets the listening port (default: `8080`). `LOG_LEVEL=info` logs request
-methods and paths; `LOG_LEVEL=silent` disables request logs. Headers and secret
-values are never logged.
+`PORT` sets the listening port (default: `8080`). `LOG_LEVEL=info` emits a JSON
+object per completed request with method, normalized route, status and duration
+in seconds; `LOG_LEVEL=silent` disables request logs. Raw unknown paths, query
+strings, headers and secret values are never logged.
 
 `API_KEY` enables `GET /admin/status`, which requires an `Authorization: Bearer`
 header containing that value. Without a configured key the endpoint returns 503;
@@ -289,3 +292,89 @@ the second run reports `changed=0` and does not run the handler again. Check
 mode previews `PORT=9090` while leaving the file at `PORT=8080`. The `Ansible`
 workflow tests syntax, both runs, the single handler invocation and check
 mode on an isolated runner.
+
+## Monitoring (Week 12 / M6)
+
+Start the local application, Prometheus and Grafana:
+
+```bash
+docker compose -f monitoring/compose.yaml up -d --build
+```
+
+- App: http://localhost:8080, metrics: http://localhost:8080/metrics.
+- Prometheus: http://localhost:9090. Target health should show job `app` as UP.
+- Grafana: http://localhost:3000. Open the provisioned **Rythm - RED** dashboard.
+
+These ports bind to loopback only. Grafana uses anonymous admin access for this
+local lab; do not expose this configuration as a public server.
+
+Prometheus scrapes `app:8080/metrics` every five seconds. In its container,
+`localhost` would mean Prometheus itself. Grafana's fixed datasource UID is
+`prometheus`, matching the reference in `dashboards/rythm.json`.
+
+`prom-client` is pinned in `package-lock.json` and installed with `npm ci` in
+the Docker dependency stage. The runtime starts Node directly and excludes
+npm and its build-tool dependencies.
+
+Generate traffic to see the panels move:
+
+```bash
+for i in $(seq 1 300); do curl -s localhost:8080/healthz > /dev/null; done
+for i in $(seq 1 30); do curl -s localhost:8080/nope > /dev/null; done
+```
+
+The dashboard is provisioned from Git and has four panels:
+
+| Panel | What it measures |
+| --- | --- |
+| Requests per second by route | `rate(http_requests_total)` summed by route |
+| 5xx error share | 5xx request rate divided by total request rate; zero when no errors occur |
+| p95 request latency | `histogram_quantile` over duration buckets, in seconds |
+| App up | Prometheus's `up{job="app"}`: 1 means a successful scrape |
+
+`http_requests_total` is a Counter with `method`, `route` and `code` labels.
+`http_request_duration_seconds` is a Histogram with `method` and `route` labels.
+Both observe completed responses, including errors. Known endpoints use their
+fixed route name and every unknown URL becomes `unmatched`; query strings are
+excluded. A raw URL label would create unbounded time series. Histogram buckets
+preserve the latency distribution so a p95 can be estimated across replicas;
+an average alone hides the slow tail.
+
+The Prometheus annotations belong to `spec.template.metadata.annotations` in
+the Deployment, because Prometheus discovers Pods. All annotation values,
+including the port, are strings. The Kubernetes and Terraform image references
+are pinned to the published source commit that introduced metrics.
+
+Recreate Grafana to verify dashboard provisioning survives a fresh container:
+
+```bash
+docker compose -f monitoring/compose.yaml up -d --force-recreate grafana
+docker compose -f monitoring/compose.yaml down
+```
+
+Edits made only in the Grafana UI are temporary: export the Classic dashboard
+JSON back to `dashboards/rythm.json` to keep them in Git.
+
+### Full M6 verification
+
+The `M6` workflow uses the unmodified official Week 12 marker and Week 11 IaC
+checker. It builds the current Docker image, runs the app without internet,
+validates metrics with promtool, sends real traffic, probes label cardinality,
+scrapes with Prometheus 3.13.3 and checks the dashboard's actual metric names.
+It also runs Terraform init/validate/fmt/plan on committed `infra/`.
+
+To run against a local app, download the markers outside the repository:
+
+```bash
+curl -fsSLo /tmp/mark_m6.py https://raw.githubusercontent.com/inf345/inf345-week12-lab/main/mark_m6.py
+curl -fsSLo /tmp/check_iac.py https://raw.githubusercontent.com/inf345/inf345-week11-lab/main/check_iac.py
+python3 /tmp/mark_m6.py --path . --url http://localhost:8080 --check-iac /tmp/check_iac.py --tool terraform
+```
+
+PyYAML is required. The complete live check runs on GitHub's Linux runner via
+`.github/workflows/m6.yml`, so no local Docker or Terraform installation is
+needed to obtain the official full check. A manual **Run workflow** also starts
+the three-container monitoring stack, checks all four queries have data, and
+recreates Grafana to verify the dashboard is loaded again from Git.
+The M6 deadline is 6 December 2026,
+23:59 Almaty; the grading image must be published by the existing CI job.
