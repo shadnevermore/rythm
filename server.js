@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const { timingSafeEqual } = require("node:crypto");
 const http = require("node:http");
 const path = require("node:path");
+const metrics = require("./metrics");
 
 const projectRoot = __dirname;
 const logLevel = process.env.LOG_LEVEL || "info";
@@ -28,15 +29,26 @@ function send(response, statusCode, contentType, body) {
   response.end(body);
 }
 
-const server = http.createServer((request, response) => {
+const server = http.createServer(async (request, response) => {
+  const pathname = new URL(request.url, "http://localhost").pathname;
+  // Only known routes become labels; arbitrary URLs share one bounded label.
+  const route = staticFiles.has(pathname)
+    || ["/healthz", "/metrics", "/admin/status"].includes(pathname)
+    ? pathname : "unmatched";
+  metrics.observe(request, response, route, logLevel === "info");
+
   if (request.method !== "GET") {
     send(response, 405, "text/plain; charset=utf-8", "Method not allowed\n");
     return;
   }
 
-  const pathname = new URL(request.url, "http://localhost").pathname;
-  if (logLevel === "info") {
-    console.log(`${request.method} ${pathname}`);
+  if (pathname === "/metrics") {
+    try {
+      send(response, 200, metrics.contentType, await metrics.getMetrics());
+    } catch {
+      send(response, 500, "text/plain; charset=utf-8", "Metrics unavailable\n");
+    }
+    return;
   }
 
   if (pathname === "/healthz") {
@@ -89,7 +101,7 @@ if (port < 1 || port > 65535) {
 }
 
 server.listen(port, "0.0.0.0", () => {
-  console.log(`Rythm is listening on port ${port}`);
+  console.log(JSON.stringify({ level: "info", msg: "listening", port }));
 });
 
 function shutDown() {

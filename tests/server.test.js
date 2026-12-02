@@ -134,6 +134,42 @@ test("admin status requires the runtime secret", async () => {
 
 test("LOG_LEVEL=silent suppresses request logs and the secret never appears in logs", async () => {
   await request("/admin/status", { Authorization: `Bearer ${adminKey}` });
-  assert.ok(!output.includes("GET /"));
+  const logs = output.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  assert.ok(!logs.some((entry) => entry.msg === "request"));
   assert.ok(!output.includes(adminKey));
+});
+
+function metricValue(text, name, labels) {
+  const line = text.split("\n").find((sample) => sample.startsWith(`${name}{`)
+    && Object.entries(labels).every(([key, value]) => sample.includes(`${key}="${value}"`)));
+  return line ? Number(line.trim().split(/\s+/).at(-1)) : 0;
+}
+
+test("metrics expose a real request counter and duration histogram", async () => {
+  const before = await request("/metrics");
+  assert.equal(before.status, 200);
+  assert.match(before.headers["content-type"], /^text\/plain; version=0\.0\.4/);
+  assert.match(before.body, /# TYPE http_requests_total counter/);
+  assert.match(before.body, /# TYPE http_request_duration_seconds histogram/);
+  const counterLabels = { method: "GET", route: "/healthz", code: "200" };
+  const durationLabels = { method: "GET", route: "/healthz" };
+  const oldCounter = metricValue(before.body, "http_requests_total", counterLabels);
+  const oldCount = metricValue(before.body, "http_request_duration_seconds_count", durationLabels);
+  await Promise.all(Array.from({ length: 30 }, () => request("/healthz")));
+  const after = await request("/metrics");
+  assert.equal(metricValue(after.body, "http_requests_total", counterLabels) - oldCounter, 30);
+  assert.equal(metricValue(after.body, "http_request_duration_seconds_count", durationLabels) - oldCount, 30);
+  assert.ok(!after.body.includes(adminKey));
+});
+
+test("unknown URLs and query parameters do not create new route labels", async () => {
+  await Promise.all(Array.from({ length: 20 }, (_, i) => request(`/random-${i}?key=${adminKey}`)));
+  await request("/healthz?example=one");
+  const { body } = await request("/metrics");
+  const routes = [...body.matchAll(/route="([^"]+)"/g)].map((match) => match[1]);
+  assert.ok(routes.includes("unmatched"));
+  assert.ok(routes.includes("/healthz"));
+  assert.ok(!routes.some((route) => route.includes("random-") || route.includes("?")));
+  assert.ok(!body.includes(adminKey));
+  assert.ok(metricValue(body, "http_requests_total", { method: "GET", route: "unmatched", code: "404" }) >= 20);
 });
