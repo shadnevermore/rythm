@@ -4,23 +4,59 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          # Lives only for this job, on the runner itself.
+          POSTGRES_USER: rythm
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U rythm" --health-interval 5s --health-retries 10
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
 
       - name: Install locked dependencies
         run: npm ci --ignore-scripts
 
-      - name: Run tests
+      - name: Run tests, including the PostgreSQL ones
         run: ./scripts/test.sh
+        env:
+          TEST_DATABASE_URL: postgres://rythm@localhost:5432/rythm
+
+      - name: Check the alert rules and monitoring configuration
+        run: |
+          prom=(docker run --rm -v "$PWD/monitoring:/etc/prometheus:ro" -v "$PWD/platform:/platform:ro"
+            --entrypoint promtool prom/prometheus:v3.13.3)
+          "${prom[@]}" check config /etc/prometheus/prometheus.yml
+          "${prom[@]}" check config --syntax-only /platform/prometheus-config.yml
+          "${prom[@]}" test rules /etc/prometheus/alerts.test.yml
+          docker run --rm -v "$PWD/monitoring:/m:ro" --entrypoint amtool prom/alertmanager:v0.28.1 \
+            check-config /m/alertmanager.yml
+
+      - name: Render the platform manifests
+        run: kubectl kustomize . > /dev/null
 
       - name: Docker build
         run: docker build -t rythm .
@@ -46,13 +82,14 @@ jobs:
   publish:
     name: Build, scan and publish the image
     needs: test
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
@@ -66,7 +103,9 @@ jobs:
         with:
           context: .
           load: true
-          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -95,11 +134,27 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push - tagged with the commit SHA, and latest
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - name: Push exactly the image that was tested and scanned
+        run: |
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:latest"
+
+  promote:
+    name: Record the new image in Git
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # one commit to main; Argo CD does the rest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          context: .
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:${{ github.sha }}
-            ${{ env.IMAGE }}:latest
+          fetch-depth: 0
+
+      - name: Commit the new image tag
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          scripts/bump_image.sh "$GITHUB_SHA" "$BEFORE" "$GITHUB_REPOSITORY"

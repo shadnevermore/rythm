@@ -1,0 +1,9 @@
+# Alerts are shown in the Alertmanager UI. To get notified, add a Telegram,
+# Slack or e-mail config to this receiver and keep its token in a Secret.
+route:
+  receiver: ui
+  group_by: [alertname]
+  group_wait: 10s
+
+receivers:
+  - name: ui

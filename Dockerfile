@@ -14,7 +14,7 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY package.json package-lock.json ./
-COPY server.js metrics.js index.html app.js styles.css ./
+COPY server.js store.js metrics.js index.html app.js styles.css ./
 
 ENV PORT=8080
 EXPOSE 8080

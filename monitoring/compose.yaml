@@ -5,8 +5,20 @@ services:
     build: ..
     environment:
       PORT: "8080"
+      DATABASE_URL: postgres://rythm@db:5432/rythm
     ports:
       - "127.0.0.1:8080:8080"
+    depends_on:
+      - db
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      # Local lab only: no password, and no port is published outside this network.
+      POSTGRES_USER: rythm
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - db-data:/var/lib/postgresql/data
 
   prometheus:
     image: prom/prometheus:v3.13.3
@@ -15,10 +27,18 @@ services:
       - --storage.tsdb.retention.time=2d
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
     ports:
       - "127.0.0.1:9090:9090"
     depends_on:
       - app
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "127.0.0.1:9093:9093"
 
   grafana:
     image: grafana/grafana:13.2.3
@@ -34,3 +54,6 @@ services:
       - "127.0.0.1:3000:3000"
     depends_on:
       - prometheus
+
+volumes:
+  db-data:

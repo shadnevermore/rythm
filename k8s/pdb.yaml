@@ -1,0 +1,10 @@
+# A node drain may never take both replicas at once.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: rythm
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: rythm

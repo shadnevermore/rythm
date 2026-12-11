@@ -1,0 +1,44 @@
+# App, PostgreSQL, Prometheus, Alertmanager and Grafana together on a throwaway cluster.
+name: Platform
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: End to end on kind
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build this commit's image
+        run: docker build -t rythm:e2e .
+
+      - name: Create a throwaway cluster
+        run: kind create cluster --name e2e --wait 180s
+
+      - name: Deploy, restart, probe the network policy and fire an alert
+        run: scripts/e2e_platform.sh e2e
+
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl get pods -o wide || true
+          kubectl describe pods || true
+          kubectl logs deployment/rythm --tail=40 || true
+          kubectl logs deployment/prometheus --tail=40 || true
+
+      - name: Delete the cluster
+        if: always()
+        run: kind delete cluster --name e2e

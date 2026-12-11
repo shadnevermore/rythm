@@ -27,7 +27,7 @@ jobs:
       SERVICE_PORT: "80"
       SECRET_KEY: API_KEY
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           fetch-depth: 0      # the marker reads the whole history
@@ -74,7 +74,7 @@ jobs:
           kubectl logs "deployment/${DEPLOYMENT}" --all-containers --tail=50 || true
 
       # The official marker also freezes a Pod and deploys with a random PORT.
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
       - run: python -m pip install --quiet pyyaml==6.0.3
