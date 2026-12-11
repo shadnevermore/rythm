@@ -1,12 +1,12 @@
 # The dependencies are pure JavaScript: install them once, natively, for every platform.
-FROM --platform=$BUILDPLATFORM node:22-alpine AS dependencies
+FROM --platform=$BUILDPLATFORM node:25-alpine AS dependencies
 
 WORKDIR /app
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
 
-FROM node:22-alpine AS runtime
+FROM node:25-alpine AS runtime
 
 WORKDIR /app
 
