@@ -197,16 +197,23 @@ The `Platform` workflow creates a disposable cluster only to test the manifests.
 
 ### Hand over to Argo CD
 
-Install
-the course-pinned Argo CD core version once; on macOS `shasum` is available too:
+Install Argo CD 3.5.3 once, with its web interface:
 
 ```bash
 kubectl create namespace argocd
-curl -fsSLo /tmp/rythm-argocd-core.yaml https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.3/manifests/core-install.yaml
-echo "1a87025d8eb2eae621653fd312fb9ca51df1b4b3b6992a030e3a9ef38e45c448  /tmp/rythm-argocd-core.yaml" | shasum -a 256 -c -
-# Continue only when the checksum prints OK.
-kubectl apply -n argocd --server-side --force-conflicts -f /tmp/rythm-argocd-core.yaml
+kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.3/manifests/install.yaml
 kubectl -n argocd wait --for=condition=Ready pods --all --timeout=600s
+```
+
+To open the interface, forward the port and visit <https://localhost:8443>
+(the certificate is self-signed). The user is `admin`:
+
+```bash
+kubectl -n argocd port-forward service/argocd-server 8443:443
+```
+
+```bash
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
 ```
 
 If `app-secret` does not already exist, create it without committing its value:
