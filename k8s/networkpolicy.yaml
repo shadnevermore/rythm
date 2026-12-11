@@ -1,0 +1,25 @@
+# The app accepts HTTP and may only call DNS and its database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rythm
+spec:
+  podSelector:
+    matchLabels:
+      app: rythm
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - ports:
+        - port: http
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              app: rythm-db
+      ports:
+        - port: 5432

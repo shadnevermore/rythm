@@ -1,0 +1,53 @@
+# promtool test rules monitoring/alerts.test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'up{job="app",instance="a"}'
+        values: "1x8 0x20"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: AppDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: AppDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: No healthy Rythm instance is being scraped
+
+  - interval: 15s
+    input_series:
+      - series: 'http_requests_total{job="app",code="200"}'
+        values: "0+90x40"
+      - series: 'http_requests_total{job="app",code="503"}'
+        values: "0+10x40"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: More than 5% of requests fail with 5xx
+
+  - interval: 15s
+    input_series:
+      - series: 'http_requests_total{job="app",code="200"}'
+        values: "0+100x40"
+      - series: 'http_request_duration_seconds_bucket{job="app",le="0.1"}'
+        values: "0+100x40"
+      - series: 'http_request_duration_seconds_bucket{job="app",le="+Inf"}'
+        values: "0+100x40"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: HighErrorRate
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: HighLatency
+        exp_alerts: []

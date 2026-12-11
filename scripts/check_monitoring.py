@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 import time
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 
 def get_json(url):
@@ -26,6 +26,14 @@ def check():
     actual = get_json("http://localhost:3000/api/dashboards/uid/rythm-red")["dashboard"]
     assert actual["title"] == expected["title"]
     assert len(actual["panels"]) == 4
+    rules = get_json("http://localhost:9090/api/v1/rules")["data"]["groups"]
+    assert {rule["name"] for group in rules for rule in group["rules"]} == {
+        "AppDown", "HighErrorRate", "HighLatency"}
+    managers = get_json("http://localhost:9090/api/v1/alertmanagers")["data"]
+    assert managers["activeAlertmanagers"], "Prometheus has not found Alertmanager"
+    client = {"X-Client-Id": "00000000-0000-4000-8000-000000000000"}
+    with urlopen(Request("http://localhost:8080/api/habits", headers=client), timeout=3) as response:
+        assert json.load(response)["sync"] is True, "the app is not using the database"
     datasource = get_json("http://localhost:3000/api/datasources/uid/prometheus")
     assert datasource["url"] == "http://prometheus:9090"
 
@@ -46,7 +54,7 @@ if __name__ == "__main__":
     while True:
         try:
             check()
-            print("Monitoring OK: app UP, dashboard provisioned, all four queries have finite samples")
+            print("Monitoring OK: app UP, database and alert rules ready, dashboard provisioned, all four queries have finite samples")
             break
         except Exception as error:
             if time.monotonic() >= deadline:

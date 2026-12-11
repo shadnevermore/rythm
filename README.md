@@ -2,11 +2,105 @@
 
 ## What it does
 
-Rythm — небольшое веб-приложение для отслеживания ежедневных привычек. Можно
-добавлять привычки, отмечать их выполненными, фильтровать список и следить за
-прогрессом. Данные хранятся локально в браузере.
+Rythm — веб-приложение для отслеживания ежедневных привычек и DevOps-проект
+вокруг него: CI/CD, Kubernetes, GitOps, IaC, мониторинг и алерты. Можно
+добавлять привычки, отмечать их выполненными и фильтровать список.
 
-Сервис также предоставляет `GET /healthz` для проверки состояния.
+Без базы данных привычки хранятся в браузере. С `DATABASE_URL` они сохраняются в
+PostgreSQL под случайным идентификатором браузера: регистрации нет, а кто знает
+идентификатор, тот видит этот список. Для чувствительных данных это не подходит.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  dev[Developer] -->|pull request| gh[GitHub]
+  gh -->|test, scan| ci[GitHub Actions]
+  ci -->|image :SHA| ghcr[(ghcr.io)]
+  ci -->|commit new tag| gh
+  argo[Argo CD] -->|pulls manifests| gh
+  argo --> app
+  subgraph cluster[Kubernetes]
+    app[Rythm x2] --> db[(PostgreSQL)]
+    prom[Prometheus] -->|scrape /metrics| app
+    prom --> am[Alertmanager]
+    graf[Grafana] --> prom
+  end
+  ghcr -.->|image pull| app
+```
+
+| Слой | Где | Что делает |
+| --- | --- | --- |
+| Приложение | `server.js`, `store.js`, `app.js` | Node.js, статика, `/api/habits`, `/healthz`, `/metrics` |
+| Контейнер | `Dockerfile` | multi-stage, non-root, без npm в рантайме |
+| CI/CD | `.github/workflows/` | тесты, Trivy, публикация, коммит нового тега |
+| Kubernetes | `k8s/` | 2 реплики, пробы, лимиты, PDB, NetworkPolicy |
+| Платформа | `kustomization.yaml`, `platform/` | PostgreSQL, Prometheus, Alertmanager, Grafana |
+| GitOps | `argocd/`, `platform/application.yaml` | два Argo CD Application |
+| IaC | `infra/`, `ansible/` | локальные Docker-ресурсы и настройка машины |
+| Мониторинг | `monitoring/`, `dashboards/` | RED-дашборд и три алерта |
+
+### От коммита до кластера
+
+1. Pull request запускает тесты (с настоящим PostgreSQL), проверку алертов,
+   сборку образа и сквозные проверки на временных kind-кластерах.
+2. После мержа в `main` CI собирает образ, проверяет `/healthz`, сканирует его
+   Trivy и публикует с тегом SHA. Публикуется ровно проверенный образ.
+3. Если менялся код приложения, job `promote` коммитит новый тег в
+   `k8s/deployment.yaml` и `infra/variables.tf` (`scripts/bump_image.sh`).
+4. Argo CD видит коммит и обновляет кластер. У CI нет доступа к кластеру.
+
+## Demo
+
+Нужны Docker, kind и kubectl. Весь стек поднимает и проверяет один скрипт, на
+любой архитектуре, без Argo CD:
+
+```bash
+docker build -t rythm:e2e . && kind create cluster --name e2e
+scripts/e2e_platform.sh e2e
+```
+
+Что показать на защите (каждый `port-forward` в своём терминале):
+
+```bash
+kubectl port-forward service/rythm 8080:80
+kubectl port-forward service/grafana 3000:3000
+kubectl port-forward service/alertmanager 9093:9093
+```
+
+1. Добавить привычку на <http://localhost:8080>.
+2. `kubectl rollout restart deployment/rythm` — привычка на месте.
+3. Открыть дашборд **Rythm - RED** на <http://localhost:3000>.
+4. `kubectl scale deployment/rythm --replicas=0` — через минуту-две `AppDown`
+   появится на <http://localhost:9093>. Вернуть: `--replicas=2`.
+
+С Argo CD (AMD64-кластер, установка в разделе M5) вместо скрипта:
+
+```bash
+scripts/create_secrets.sh
+kubectl apply -f argocd/application.yaml -f platform/application.yaml
+```
+
+Там self-heal вернёт реплики раньше, чем сработает алерт, поэтому алерт
+показывайте на кластере без Argo CD.
+
+## Platform
+
+`kubectl apply -k .` ставит базу и мониторинг в namespace `default`. Секрет
+`rythm-db` создаёт `scripts/create_secrets.sh`; пароля в Git нет. Если секрет
+создан после запуска приложения, нужен `kubectl rollout restart deployment/rythm`.
+
+| Алерт | Условие |
+| --- | --- |
+| `AppDown` | ни один Pod не отвечает на scrape 1 минуту |
+| `HighErrorRate` | больше 5% ответов 5xx в течение 2 минут |
+| `HighLatency` | p95 выше 500 мс в течение 5 минут |
+
+Алерты видны в Alertmanager. Внешние уведомления не настроены: для них нужен
+токен получателя (см. `monitoring/alertmanager.yml`).
+
+Ограничения: PostgreSQL один, без реплик и бэкапов; метрики Prometheus не
+переживают перезапуск; Terraform работает с локальным Docker, а не с облаком.
 
 ## Requirements
 
@@ -29,11 +123,15 @@ PORT=9000 ./scripts/run.sh
 
 ## Testing
 
-Запустить все HTTP-тесты:
+Запустить все тесты (для тестов с базой задайте `TEST_DATABASE_URL`):
 
 ./scripts/test.sh
 
 ## Runtime configuration
+
+`DATABASE_URL` (optional) is a `postgres://` URL that turns on server-side
+storage; the table is created on first use. An unreachable database makes
+`/api/habits` answer 503 while the pages and `/healthz` keep working.
 
 `PORT` sets the listening port (default: `8080`). `LOG_LEVEL=info` emits a JSON
 object per completed request with method, normalized route, status and duration
@@ -46,8 +144,8 @@ missing or incorrect authorization returns 401. `/healthz` remains public.
 
 ## M4: Kubernetes
 
-The three YAML files directly in `k8s/` deploy two replicas, a Service and a
-ConfigMap. `PORT` and `LOG_LEVEL` come from `rythm-config`; `API_KEY` comes from
+The YAML files directly in `k8s/` deploy two replicas, a Service, a ConfigMap,
+a PodDisruptionBudget and a NetworkPolicy. `PORT` and `LOG_LEVEL` come from `rythm-config`; `API_KEY` comes from
 the separately created Secret `app-secret`. No secret values are committed.
 
 For the manual M4 exercise, before handing control to Argo CD:
@@ -147,10 +245,9 @@ matches Git; `Healthy` means the declared resources are working.
 
 ### Deploy a new image
 
-Wait for the source commit's CI build/scan/publish to pass. In a new branch,
-change only `image:` in `k8s/deployment.yaml` to that commit's full 40-character
-SHA. Commit, push, open a pull request and merge it into `main`.
-Argo CD detects the change within roughly three minutes. To request a refresh:
+CI does this after a merge into `main` that changes the application: it commits
+the new full 40-character SHA to `k8s/deployment.yaml`. Argo CD detects the
+change within roughly three minutes. To request a refresh:
 
 ```bash
 kubectl -n argocd annotate application rythm argocd.argoproj.io/refresh=normal --overwrite
@@ -180,6 +277,10 @@ other changes. The original bump and the revert both remain in the audit trail.
 Argo CD deploys the previous version within roughly three minutes. Do not use
 `kubectl rollout undo`: self-heal would put the version still declared in Git
 back. Request an Application refresh with the command above to check sooner.
+
+A rollback commit changes only manifests, so CI does not promote it back. The
+next merge that changes application code deploys again: revert or fix the bad
+code before that.
 
 ## Official M5 checks
 
@@ -295,7 +396,7 @@ mode on an isolated runner.
 
 ## Monitoring (Week 12 / M6)
 
-Start the local application, Prometheus and Grafana:
+Start the local application, PostgreSQL, Prometheus, Alertmanager and Grafana:
 
 ```bash
 docker compose -f monitoring/compose.yaml up -d --build
@@ -303,6 +404,7 @@ docker compose -f monitoring/compose.yaml up -d --build
 
 - App: http://localhost:8080, metrics: http://localhost:8080/metrics.
 - Prometheus: http://localhost:9090. Target health should show job `app` as UP.
+- Alertmanager: http://localhost:9093.
 - Grafana: http://localhost:3000. Open the provisioned **Rythm - RED** dashboard.
 
 These ports bind to loopback only. Grafana uses anonymous admin access for this
@@ -374,7 +476,7 @@ python3 /tmp/mark_m6.py --path . --url http://localhost:8080 --check-iac /tmp/ch
 PyYAML is required. The complete live check runs on GitHub's Linux runner via
 `.github/workflows/m6.yml`, so no local Docker or Terraform installation is
 needed to obtain the official full check. A manual **Run workflow** also starts
-the three-container monitoring stack, checks all four queries have data, and
+the Compose monitoring stack, checks all four queries have data, and
 recreates Grafana to verify the dashboard is loaded again from Git.
 The M6 deadline is 6 December 2026,
 23:59 Almaty; the grading image must be published by the existing CI job.

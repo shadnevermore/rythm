@@ -1,0 +1,20 @@
+# The second Argo CD Application: database and monitoring (kustomization.yaml).
+# argocd/ keeps exactly one Application, the service itself.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: rythm-platform
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/shadnevermore/rythm
+    targetRevision: main
+    path: .
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: default
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
