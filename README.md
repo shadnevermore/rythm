@@ -69,7 +69,8 @@ kubectl port-forward service/alertmanager 9093:9093
 ```
 
 1. Добавить привычку на <http://localhost:8080>.
-2. `kubectl rollout restart deployment/rythm` — привычка на месте.
+2. `kubectl rollout restart deployment/rythm`, затем перезапустить
+   `port-forward` на 8080 (он был привязан к старому Pod) — привычка на месте.
 3. Открыть дашборд **Rythm - RED** на <http://localhost:3000>.
 4. `kubectl scale deployment/rythm --replicas=0` — через минуту-две `AppDown`
    появится на <http://localhost:9093>. Вернуть: `--replicas=2`.
