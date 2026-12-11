@@ -48,3 +48,7 @@ next-env.d.ts
 *.tfvars
 *.tfplan
 crash.log
+
+/simulation
+# Local demo helpers
+/simulation/

@@ -1,4 +1,5 @@
-FROM node:22-alpine AS dependencies
+# The dependencies are pure JavaScript: install them once, natively, for every platform.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS dependencies
 
 WORKDIR /app
 
