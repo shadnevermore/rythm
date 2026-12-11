@@ -1,7 +1,7 @@
 variable "image" {
   description = "The public Rythm image pinned to its full source commit SHA."
   type        = string
-  default     = "ghcr.io/shadnevermore/rythm:58bed4ed33e6facb471561764260aa5d97f298db"
+  default     = "ghcr.io/shadnevermore/rythm:9738b3bbf5b4857b604f09a7ad03782339bb3fda"
 }
 
 variable "internal_port" {

@@ -38,7 +38,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: app
-          image: ghcr.io/shadnevermore/rythm:58bed4ed33e6facb471561764260aa5d97f298db
+          image: ghcr.io/shadnevermore/rythm:9738b3bbf5b4857b604f09a7ad03782339bb3fda
           ports:
             - name: http
               containerPort: 8080
