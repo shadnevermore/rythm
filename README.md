@@ -75,7 +75,7 @@ kubectl port-forward service/alertmanager 9093:9093
 4. `kubectl scale deployment/rythm --replicas=0` — через минуту-две `AppDown`
    появится на <http://localhost:9093>. Вернуть: `--replicas=2`.
 
-С Argo CD (AMD64-кластер, установка в разделе M5) вместо скрипта:
+С Argo CD (установка в разделе M5) вместо скрипта:
 
 ```bash
 scripts/create_secrets.sh
@@ -180,19 +180,8 @@ Service and probes use the named `http` port and follow that change.
 
 ### Official M4 checks
 
-Download the marker outside the repository, then run static checks:
-
-```bash
-curl -fsSLo /tmp/mark_m4.py https://raw.githubusercontent.com/inf345/inf345-week9-lab/main/mark_m4.py
-python3 /tmp/mark_m4.py --path .
-```
-
-The marker requires PyYAML (`pyyaml==6.0.3`). The `Kubernetes` pull-request workflow
-runs the full marker on a disposable Intel kind cluster, including freezing a
-Pod and trying a random `PORT`. This works even when the developer uses an
-Apple Silicon Mac and the published image is AMD64-only. For a local ARM64
-cluster, build the manifest's source commit for ARM64 and load that image into
-kind first, as in Week 8. Local loading does not publish an ARM64 image to GHCR.
+The published image is built for AMD64 and ARM64, so it runs on Intel and
+Apple Silicon clusters alike.
 
 ## M5: GitOps with Argo CD
 
@@ -204,11 +193,11 @@ kind first, as in Week 8. Local loading does not publish an ARM64 image to GHCR.
 
 CI builds, tests, scans and publishes images. Argo CD pulls the manifests from
 GitHub and deploys them. CI has no credentials for the application cluster.
-The M4 and M5 workflows create disposable clusters only to test the manifests.
+The `Platform` workflow creates a disposable cluster only to test the manifests.
 
 ### Hand over to Argo CD
 
-Use an AMD64 cluster for the published image (for example a Codespace). Install
+Install
 the course-pinned Argo CD core version once; on macOS `shasum` is available too:
 
 ```bash
@@ -282,21 +271,6 @@ back. Request an Application refresh with the command above to check sooner.
 A rollback commit changes only manifests, so CI does not promote it back. The
 next merge that changes application code deploys again: revert or fix the bad
 code before that.
-
-## Official M5 checks
-
-Download the marker outside the repository and run its static checks:
-
-```bash
-curl -fsSLo /tmp/mark_m5.py https://raw.githubusercontent.com/inf345/inf345-week10-lab/main/mark_m5.py
-python3 /tmp/mark_m5.py --path .
-```
-
-The marker requires PyYAML (`pyyaml==6.0.3`). The `M5 check` workflow runs the
-unmodified official marker with `--kind` on a disposable AMD64 cluster with
-Argo CD 3.5.3. It checks sync/health, replica self-healing, Service recreation,
-pruning, Secret preservation, build/deploy separation and image-bump history.
-This is the course's CI option for Apple Silicon laptops.
 
 ## Week 11: infrastructure as code (25 points of M6)
 
@@ -457,27 +431,3 @@ docker compose -f monitoring/compose.yaml down
 
 Edits made only in the Grafana UI are temporary: export the Classic dashboard
 JSON back to `dashboards/rythm.json` to keep them in Git.
-
-### Full M6 verification
-
-The `M6` workflow uses the unmodified official Week 12 marker and Week 11 IaC
-checker. It builds the current Docker image, runs the app without internet,
-validates metrics with promtool, sends real traffic, probes label cardinality,
-scrapes with Prometheus 3.13.3 and checks the dashboard's actual metric names.
-It also runs Terraform init/validate/fmt/plan on committed `infra/`.
-
-To run against a local app, download the markers outside the repository:
-
-```bash
-curl -fsSLo /tmp/mark_m6.py https://raw.githubusercontent.com/inf345/inf345-week12-lab/main/mark_m6.py
-curl -fsSLo /tmp/check_iac.py https://raw.githubusercontent.com/inf345/inf345-week11-lab/main/check_iac.py
-python3 /tmp/mark_m6.py --path . --url http://localhost:8080 --check-iac /tmp/check_iac.py --tool terraform
-```
-
-PyYAML is required. The complete live check runs on GitHub's Linux runner via
-`.github/workflows/m6.yml`, so no local Docker or Terraform installation is
-needed to obtain the official full check. A manual **Run workflow** also starts
-the Compose monitoring stack, checks all four queries have data, and
-recreates Grafana to verify the dashboard is loaded again from Git.
-The M6 deadline is 6 December 2026,
-23:59 Almaty; the grading image must be published by the existing CI job.
