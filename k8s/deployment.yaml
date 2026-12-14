@@ -67,7 +67,7 @@ spec:
                   optional: true
           readinessProbe:
             httpGet:
-              path: /healthz
+              path: /broken
               port: http
             periodSeconds: 5
             timeoutSeconds: 1
